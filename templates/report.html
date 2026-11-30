@@ -932,7 +932,14 @@
         var reviewers = (li.getAttribute('data-reviewers') || '').split(',').map(function (name) {
           return name.trim();
         }).filter(Boolean);
-        var matches = author === state.login || reviewers.indexOf(state.login) !== -1;
+        var card = li.closest('.list-card');
+        var reviewerOnly = card && card.getAttribute('data-series') === 'prs-reviewed';
+        var matches;
+        if (reviewerOnly) {
+          matches = author !== state.login && reviewers.indexOf(state.login) !== -1;
+        } else {
+          matches = author === state.login || reviewers.indexOf(state.login) !== -1;
+        }
         li.hidden = state.login !== 'all' && !matches;
       });
 
