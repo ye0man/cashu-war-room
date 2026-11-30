@@ -51,6 +51,7 @@ REPOS = [
     Repo("cashubtc", "cashu-skill", "cashu-skill"),
     # Forgejo-hosted repositories.
     Repo("cashubtc", "internet-mint-finder", "internet-mint-finder", forge="forgejo", host="git.cashu.dev"),
+    Repo("cashubtc", "auditor", "auditor", forge="forgejo", host="git.cashu.dev"),
 ]
 
 REPO_NAMES = [r.full_name for r in REPOS]

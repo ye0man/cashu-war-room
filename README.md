@@ -48,8 +48,8 @@ Reports older than 30 days are pruned automatically.
 
 Defined in `config.py`: `cdk`, `coco`, `cashu-ts`, `cashu.me`, `nuts`, `nutshell`,
 `Numo`, `wallet`, `orchard`, `cdk-payment-processors`, `docs.cashu.space`,
-`cashu-skill`, `Sovran`, `CashuSwift`, `macadamia`, `pecan`, and
-`internet-mint-finder`.
+`cashu-skill`, `Sovran`, `CashuSwift`, `macadamia`, `pecan`,
+`internet-mint-finder`, and `auditor`.
 
 Most repos are on GitHub. Repositories hosted elsewhere are declared with a
 `forge` and `host` in `config.py` (currently Forgejo at `git.cashu.dev`), and are
