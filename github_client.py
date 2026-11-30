@@ -168,16 +168,38 @@ class GitHubClient:
 
     def fetch_issues(
         self, owner: str, name: str, since: datetime | None = None,
-        states: list[str] | None = None,
+        states: list[str] | None = None, include_events: bool = False,
     ) -> list[dict[str, Any]]:
         """Fetch issues, optionally updating since `since`.
 
         When `since` is None the full set for `states` is returned (used to
         capture the current open snapshot); otherwise only issues updated at or
         after `since` are returned, oldest pages stopping at the cutoff.
+
+        `include_events` adds assignment history and linked closing PRs, which
+        the staleness calculation needs for currently-open issues.
         """
         states = states or ["OPEN", "CLOSED"]
         state_list = ", ".join(states)
+        timeline_block = """
+                timelineItems(last: 50, itemTypes: [ASSIGNED_EVENT]) {
+                  nodes {
+                    ... on AssignedEvent {
+                      createdAt
+                      assignee {
+                        ... on User { login }
+                        ... on Bot { login }
+                        ... on Mannequin { login }
+                      }
+                    }
+                  }
+                }
+        """ if include_events else ""
+        linked_block = """
+                closedByPullRequestsReferences(first: 20, includeClosedPrs: true) {
+                  nodes { number state updatedAt mergedAt closedAt }
+                }
+        """ if include_events else ""
         query = f"""
         query($owner: String!, $name: String!, $after: String) {{
           repository(owner: $owner, name: $name) {{
@@ -197,6 +219,8 @@ class GitHubClient:
                 labels(first: 20) {{ nodes {{ name }} }}
                 comments(first: 1) {{ totalCount }}
                 url
+                {timeline_block}
+                {linked_block}
               }}
             }}
           }}
@@ -213,6 +237,27 @@ class GitHubClient:
                     updated = datetime.fromisoformat(node["updatedAt"].replace("Z", "+00:00"))
                     if updated < cutoff:
                         return records
+                assignment_events = []
+                for event in (node.get("timelineItems") or {}).get("nodes") or []:
+                    if not event:
+                        continue
+                    assignee = (event.get("assignee") or {}).get("login")
+                    if assignee and event.get("createdAt"):
+                        assignment_events.append({
+                            "assignee_login": assignee,
+                            "assigned_at": event["createdAt"],
+                        })
+                linked_pull_requests = []
+                for pr in (node.get("closedByPullRequestsReferences") or {}).get("nodes") or []:
+                    if not pr:
+                        continue
+                    linked_pull_requests.append({
+                        "number": pr.get("number"),
+                        "state": pr.get("state"),
+                        "updated_at": pr.get("updatedAt"),
+                        "merged_at": pr.get("mergedAt"),
+                        "closed_at": pr.get("closedAt"),
+                    })
                 records.append({
                     "id": node["id"],
                     "repo": f"{owner}/{name}",
@@ -227,6 +272,8 @@ class GitHubClient:
                     "labels": [l["name"] for l in node.get("labels", {}).get("nodes", [])],
                     "comments_count": node.get("comments", {}).get("totalCount", 0),
                     "url": node["url"],
+                    "linked_pull_requests": linked_pull_requests,
+                    "assignment_events": assignment_events,
                 })
             page_info = issues.get("pageInfo", {})
             if not page_info.get("hasNextPage"):
@@ -236,15 +283,53 @@ class GitHubClient:
 
     def fetch_pull_requests(
         self, owner: str, name: str, since: datetime | None = None,
-        states: list[str] | None = None,
+        states: list[str] | None = None, include_events: bool = False,
+        include_commits: bool = False,
     ) -> list[dict[str, Any]]:
         """Fetch pull requests, optionally updated since `since`.
 
         When `since` is None the full set for `states` is returned (used to
         capture the current open snapshot).
+
+        `include_events` adds assignment/review-request history and
+        `include_commits` adds recent PR-branch commits, both used by the
+        staleness calculation for currently-open PRs.
         """
         states = states or ["OPEN", "CLOSED", "MERGED"]
         state_list = ", ".join(states)
+        timeline_block = """
+                timelineItems(last: 50, itemTypes: [ASSIGNED_EVENT, REVIEW_REQUESTED_EVENT]) {
+                  nodes {
+                    __typename
+                    ... on AssignedEvent {
+                      createdAt
+                      assignee {
+                        ... on User { login }
+                        ... on Bot { login }
+                        ... on Mannequin { login }
+                      }
+                    }
+                    ... on ReviewRequestedEvent {
+                      createdAt
+                      requestedReviewer {
+                        ... on User { login }
+                        ... on Bot { login }
+                        ... on Mannequin { login }
+                      }
+                    }
+                  }
+                }
+        """ if include_events else ""
+        commits_block = """
+                commits(last: 30) {
+                  nodes {
+                    commit {
+                      committedDate
+                      author { user { login } }
+                    }
+                  }
+                }
+        """ if include_commits else ""
         query = f"""
         query($owner: String!, $name: String!, $after: String) {{
           repository(owner: $owner, name: $name) {{
@@ -281,6 +366,8 @@ class GitHubClient:
                 reviews(first: 1) {{ totalCount }}
                 reviewThreads(first: 1) {{ totalCount }}
                 url
+                {timeline_block}
+                {commits_block}
               }}
             }}
           }}
@@ -307,6 +394,35 @@ class GitHubClient:
                             review_request_teams.append(reviewer["name"])
                     elif reviewer.get("login"):
                         review_request_logins.append(reviewer["login"])
+                assignment_events = []
+                review_request_events = []
+                for event in (node.get("timelineItems") or {}).get("nodes") or []:
+                    if not event:
+                        continue
+                    if event.get("__typename") == "AssignedEvent":
+                        assignee = (event.get("assignee") or {}).get("login")
+                        if assignee and event.get("createdAt"):
+                            assignment_events.append({
+                                "assignee_login": assignee,
+                                "assigned_at": event["createdAt"],
+                            })
+                    elif event.get("__typename") == "ReviewRequestedEvent":
+                        reviewer = (event.get("requestedReviewer") or {}).get("login")
+                        if reviewer and event.get("createdAt"):
+                            review_request_events.append({
+                                "reviewer_login": reviewer,
+                                "requested_at": event["createdAt"],
+                            })
+                recent_commits = []
+                for pull_commit in (node.get("commits") or {}).get("nodes") or []:
+                    commit = (pull_commit or {}).get("commit") or {}
+                    login = ((commit.get("author") or {}).get("user") or {}).get("login")
+                    committed_at = commit.get("committedDate")
+                    if login and committed_at:
+                        recent_commits.append({
+                            "author_login": login,
+                            "committed_at": committed_at,
+                        })
                 records.append({
                     "id": node["id"],
                     "repo": f"{owner}/{name}",
@@ -330,6 +446,9 @@ class GitHubClient:
                     "reviews_count": node.get("reviews", {}).get("totalCount", 0),
                     "review_threads_count": node.get("reviewThreads", {}).get("totalCount", 0),
                     "url": node["url"],
+                    "assignment_events": assignment_events,
+                    "review_request_events": review_request_events,
+                    "recent_commits": recent_commits,
                 })
             page_info = prs.get("pageInfo", {})
             if not page_info.get("hasNextPage"):

@@ -8,6 +8,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 
 from config import (
+    DATA_RETENTION_DAYS,
     MINT_SNAPSHOT_DIR,
     REPORT_RETENTION_DAYS,
     REPOS,
@@ -110,6 +111,8 @@ def _generate_sample_data(store: DataStore, end: datetime) -> None:
                 "labels": random.sample(["bug", "enhancement", "NUT", "help wanted"], k=random.randint(0, 2)),
                 "comments_count": random.randint(0, 5),
                 "url": f"https://github.com/{repo.full_name}/issues/{i}",
+                "linked_pull_requests": [],
+                "assignment_events": [],
             })
         store.append_records(repo.full_name, "issues", issues, id_field="id")
 
@@ -118,6 +121,11 @@ def _generate_sample_data(store: DataStore, end: datetime) -> None:
             created = start + timedelta(seconds=random.randint(0, int((end - start).total_seconds())))
             merged = created + timedelta(days=random.randint(0, 14)) if random.random() < 0.5 else None
             author = random.choice(contributors)
+            assignees = random.sample(contributors, k=random.randint(0, 2))
+            reviewers = random.sample(
+                [c for c in contributors if c != author and not c.endswith("[bot]")],
+                k=random.randint(0, 2),
+            )
             prs.append({
                 "id": f"pr-{repo.full_name}-{i}",
                 "repo": repo.full_name,
@@ -130,11 +138,8 @@ def _generate_sample_data(store: DataStore, end: datetime) -> None:
                 "updated_at": (merged or created).isoformat(),
                 "author_login": author,
                 "merged_by_login": random.choice(contributors) if merged else None,
-                "assignee_logins": random.sample(contributors, k=random.randint(0, 2)),
-                "review_request_logins": random.sample(
-                    [c for c in contributors if c != author and not c.endswith("[bot]")],
-                    k=random.randint(0, 2),
-                ),
+                "assignee_logins": assignees,
+                "review_request_logins": reviewers,
                 "labels": random.sample(["bug", "enhancement", "NUT"], k=random.randint(0, 2)),
                 "additions": random.randint(1, 300),
                 "deletions": random.randint(0, 100),
@@ -143,6 +148,15 @@ def _generate_sample_data(store: DataStore, end: datetime) -> None:
                 "reviews_count": random.randint(0, 4),
                 "review_threads_count": random.randint(0, 3),
                 "url": f"https://github.com/{repo.full_name}/pull/{i}",
+                "assignment_events": [
+                    {"assignee_login": a, "assigned_at": created.isoformat()} for a in assignees
+                ],
+                "review_request_events": [
+                    {"reviewer_login": r, "requested_at": created.isoformat()} for r in reviewers
+                ],
+                "recent_commits": [
+                    {"author_login": author, "committed_at": created.isoformat()}
+                ],
             })
         store.append_records(repo.full_name, "pull_requests", prs, id_field="id")
 
@@ -260,6 +274,7 @@ def _fetch_data(
     force: bool,
 ) -> None:
     start = default_start_date(end)
+    retention_start = end - timedelta(days=DATA_RETENTION_DAYS)
     for repo in REPOS:
         logger.info("Fetching %s (%s)", repo.full_name, repo.host)
         client = _client_for(repo, github_client, forgejo_clients)
@@ -284,31 +299,36 @@ def _fetch_data(
             # Issues: recently-updated (for momentum) plus the full open snapshot
             since_issues = start if force else (store.get_max_datetime(repo.full_name, "issues", "updated_at") or start)
             issues = client.fetch_issues(repo.owner, repo.name, since=since_issues)
-            open_issues = client.fetch_issues(repo.owner, repo.name, since=None, states=["OPEN"])
+            open_issues = client.fetch_issues(
+                repo.owner, repo.name, since=None, states=["OPEN"], include_events=True,
+            )
             store.append_records(repo.full_name, "issues", issues + open_issues, id_field="id")
             logger.info("  issues: %d recent, %d open", len(issues), len(open_issues))
             store.prune_records(
-                repo.full_name, "issues", start,
+                repo.full_name, "issues", retention_start,
                 ["created_at", "closed_at", "updated_at"], keep_open=True,
             )
 
             # Pull requests: recently-updated plus the full open snapshot
             since_prs = start if force else (store.get_max_datetime(repo.full_name, "pull_requests", "updated_at") or start)
             prs = client.fetch_pull_requests(repo.owner, repo.name, since=since_prs)
-            open_prs = client.fetch_pull_requests(repo.owner, repo.name, since=None, states=["OPEN"])
+            open_prs = client.fetch_pull_requests(
+                repo.owner, repo.name, since=None, states=["OPEN"],
+                include_events=True, include_commits=True,
+            )
             store.append_records(repo.full_name, "pull_requests", prs + open_prs, id_field="id")
             logger.info("  pull requests: %d recent, %d open", len(prs), len(open_prs))
             store.prune_records(
-                repo.full_name, "pull_requests", start,
+                repo.full_name, "pull_requests", retention_start,
                 ["created_at", "merged_at", "closed_at", "updated_at"], keep_open=True,
             )
 
-            # Issue comments
-            since_ic = start if force else (store.get_max_datetime(repo.full_name, "issue_comments", "created_at") or start)
-            issue_comments = client.fetch_issue_comments(repo.owner, repo.name, since=since_ic)
+            # Issue comments (also PR conversation comments). Keep the whole
+            # staleness window so old-but-relevant activity is visible.
+            issue_comments = client.fetch_issue_comments(repo.owner, repo.name, since=retention_start)
             store.append_records(repo.full_name, "issue_comments", issue_comments, id_field="id")
             logger.info("  issue comments: %d", len(issue_comments))
-            store.prune_records(repo.full_name, "issue_comments", start, ["created_at"])
+            store.prune_records(repo.full_name, "issue_comments", retention_start, ["created_at"])
 
             # Releases
             releases = client.fetch_releases(repo.owner, repo.name, since=start)
@@ -321,10 +341,12 @@ def _fetch_data(
             for pr_number in touched_prs:
                 reviews = client.fetch_pr_reviews(repo.owner, repo.name, pr_number)
                 store.append_records(repo.full_name, "pr_reviews", reviews, id_field="id")
-                review_comments = client.fetch_pr_review_comments(repo.owner, repo.name, pr_number, since=start)
+                review_comments = client.fetch_pr_review_comments(
+                    repo.owner, repo.name, pr_number, since=retention_start,
+                )
                 store.append_records(repo.full_name, "pr_review_comments", review_comments, id_field="id")
-            store.prune_records(repo.full_name, "pr_reviews", start, ["submitted_at"])
-            store.prune_records(repo.full_name, "pr_review_comments", start, ["created_at"])
+            store.prune_records(repo.full_name, "pr_reviews", retention_start, ["submitted_at"])
+            store.prune_records(repo.full_name, "pr_review_comments", retention_start, ["created_at"])
 
             # Snapshot
             snapshot = client.fetch_repo_snapshot(repo.owner, repo.name)

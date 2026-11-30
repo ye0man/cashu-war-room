@@ -221,6 +221,12 @@
       font-family: var(--font-mono); font-size: .78rem; color: var(--muted-foreground);
       min-width: 2.75rem;
     }
+    .diff-lines {
+      display: inline-flex; gap: .35rem; min-width: 5.3rem;
+      font-family: var(--font-mono); font-size: .72rem; letter-spacing: 0;
+    }
+    .diff-add { color: var(--success); }
+    .diff-del { color: var(--destructive); }
     .item-link { font-weight: 500; color: var(--foreground); }
     .item-link:hover { color: var(--primary); text-decoration: underline; }
     .item-link.is-new { color: var(--new); }
@@ -249,6 +255,10 @@
     .badge-review { background: rgba(91, 70, 212, .16); color: var(--primary); }
     .badge-age { background: var(--secondary); color: var(--foreground); }
     .badge-age.stale { background: rgba(183, 27, 16, .15); color: var(--destructive); }
+    .badge-stale {
+      background: rgba(183, 27, 16, .13); color: var(--destructive);
+      border: 1px dashed rgba(183, 27, 16, .5);
+    }
     .assignee { color: var(--muted-foreground); }
     .reviewers { color: var(--foreground); white-space: normal; }
     .reviewers a { color: var(--foreground); }
@@ -296,34 +306,96 @@
     .table-scroll thead th { position: sticky; top: 0; z-index: 2; background: var(--card); }
 
     /* Assigned open work */
-    .assigned-grid {
-      display: grid; grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr)); gap: 1rem;
+    .assigned-chart-card { margin-bottom: 1rem; }
+    .assigned-chart-body {
+      display: flex; flex-direction: column; gap: .3rem; padding: .35rem 1.25rem .75rem;
     }
-    .person-card {
-      height: 24rem; padding-bottom: 0; display: flex; flex-direction: column;
+    .assigned-bar-row {
+      display: grid; grid-template-columns: minmax(7rem, 11rem) minmax(0, 1fr) auto;
+      align-items: center; gap: .65rem; transition: opacity .15s ease;
     }
-    .person-scroll {
-      flex: 1; min-height: 0; overflow-y: auto; padding-bottom: .85rem;
-      scrollbar-width: thin; scrollbar-color: var(--border) transparent;
+    .assigned-bar-row.is-dimmed { opacity: .3; }
+    .assigned-bar-row.is-other .assigned-bar-label { color: var(--foreground); font-weight: 500; }
+    .assigned-bar-label {
+      font-family: var(--font-mono); font-size: .72rem; color: var(--muted-foreground);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
+    .assigned-bar-track {
+      height: .8rem; border-radius: 999px; background: rgba(164, 187, 204, .35); overflow: hidden;
+    }
+    .assigned-bar { display: flex; height: 100%; border-radius: 999px; overflow: hidden; min-width: 2px; }
+    .assigned-seg { height: 100%; flex: 0 0 auto; min-width: 1px; }
+    .seg-issues { background-color: var(--primary); }
+    .seg-prs { background-color: var(--info); }
+    .seg-reviews { background-color: var(--success); }
+    .seg-issues.is-stale {
+      background-color: #cbc4ef;
+      background-image: repeating-conic-gradient(var(--primary) 0% 25%, transparent 0% 50%);
+      background-size: 7px 7px;
+    }
+    .seg-prs.is-stale {
+      background-color: #b8d4e6;
+      background-image: repeating-conic-gradient(var(--info) 0% 25%, transparent 0% 50%);
+      background-size: 7px 7px;
+    }
+    .seg-reviews.is-stale {
+      background-color: #b7dfc4;
+      background-image: repeating-conic-gradient(var(--success) 0% 25%, transparent 0% 50%);
+      background-size: 7px 7px;
+    }
+    .assigned-bar-total {
+      min-width: 2rem; text-align: right; font-family: var(--font-mono);
+      font-size: .72rem; color: var(--muted-foreground);
+    }
+    .assigned-chart-note {
+      margin: .1rem 1.25rem .85rem; font-family: var(--font-mono); font-size: .64rem;
+      letter-spacing: .06em; text-transform: uppercase; color: var(--muted-foreground);
+    }
+    .assigned-grid { display: flex; flex-direction: column; gap: 1rem; }
+    .person-card { width: 100%; padding-bottom: 0; }
+    .person-head {
+      display: flex; align-items: center; gap: .7rem; flex-wrap: wrap;
+      padding: .85rem 1.25rem;
+    }
+    .person-toggle {
+      display: inline-flex; align-items: center; justify-content: center;
+      width: 1.55rem; height: 1.55rem; padding: 0; border-radius: 999px;
+      border: 1px solid var(--glass-border-strong); background: rgba(255, 255, 255, .28);
+      color: var(--muted-foreground); cursor: pointer; font-size: .8rem; line-height: 1;
+    }
+    .person-toggle:hover { color: var(--primary); border-color: var(--primary); }
+    .person-chevron { display: inline-block; transition: transform .15s ease; }
+    .person-card.is-open .person-chevron { transform: rotate(90deg); }
     .person {
       font-family: var(--font-display); font-size: 1.05rem; font-weight: 600;
       letter-spacing: -.015em; color: var(--foreground);
     }
     .person:hover { color: var(--primary); text-decoration: none; }
+    .person-counts {
+      display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .55rem;
+      font-family: var(--font-mono); font-size: .7rem; color: var(--muted-foreground);
+    }
+    .count-sep { color: var(--border); }
+    .stale-inline { color: var(--destructive); }
+    .person-body {
+      display: none; border-top: 1px solid rgba(164, 187, 204, .45);
+      max-height: 70vh; overflow-y: auto; padding-bottom: .85rem;
+      scrollbar-width: thin; scrollbar-color: var(--border) transparent;
+    }
+    .person-card.is-open .person-body { display: block; }
     .mini-list { list-style: none; margin: 0; padding: .2rem 1.25rem .35rem; }
     .mini-list li {
       display: flex; align-items: baseline; gap: .55rem; flex-wrap: wrap;
       padding: .42rem 0; border-top: 1px solid rgba(164, 187, 204, .35); font-size: .875rem;
     }
     .momentum-panel .item-list::-webkit-scrollbar,
-    .person-scroll::-webkit-scrollbar { width: 8px; }
+    .person-body::-webkit-scrollbar { width: 8px; }
     .momentum-panel .item-list::-webkit-scrollbar-track,
-    .person-scroll::-webkit-scrollbar-track { background: transparent; }
+    .person-body::-webkit-scrollbar-track { background: transparent; }
     .momentum-panel .item-list::-webkit-scrollbar-thumb,
-    .person-scroll::-webkit-scrollbar-thumb { background: var(--border); border-radius: 999px; }
+    .person-body::-webkit-scrollbar-thumb { background: var(--border); border-radius: 999px; }
     .momentum-panel .item-list::-webkit-scrollbar-thumb:hover,
-    .person-scroll::-webkit-scrollbar-thumb:hover { background: var(--muted-foreground); }
+    .person-body::-webkit-scrollbar-thumb:hover { background: var(--muted-foreground); }
 
     /* Mint updates */
     .mint-list { list-style: none; margin: 0; padding: 0; }
@@ -398,7 +470,11 @@
       data-title="{% if is_release %}{{ item.tag_name }}{% if item.name %} — {{ item.name }}{% endif %}{% else %}{{ item.title }}{% endif %}"
       data-url="{{ item.url }}"
       data-repo="{{ item.repo_short }}"
-      data-date="{{ item.date_str }}">
+      data-date="{{ item.date_str }}"
+      {% if not is_release and item.additions is defined and item.deletions is defined %}data-additions="{{ item.additions }}" data-deletions="{{ item.deletions }}"{% endif %}>
+    {% if not is_release and item.additions is defined and item.deletions is defined %}
+    <span class="diff-lines"><span class="diff-add">+{{ item.additions }}</span><span class="diff-del">−{{ item.deletions }}</span></span>
+    {% endif %}
     {% if is_release %}
     <a class="item-link{% if item.is_new %} is-new{% endif %}" href="{{ item.url }}" target="_blank" rel="noopener">{{ item.tag_name }}{% if item.name %} — {{ item.name }}{% endif %}</a>
     {% else %}
@@ -448,7 +524,9 @@
             data-url="{{ item.url }}"
             data-repo="{{ item.repo_short }}"
             data-date="{{ item.date_str }}"
+            data-additions="{{ item.additions }}" data-deletions="{{ item.deletions }}"
             data-reviewers="{{ item.reviewers|join(', ') }}">
+          <span class="diff-lines"><span class="diff-add">+{{ item.additions }}</span><span class="diff-del">−{{ item.deletions }}</span></span>
           <span class="item-num">#{{ item.number }}</span>
           <a class="item-link{% if item.is_new %} is-new{% endif %}" href="{{ item.url }}" target="_blank" rel="noopener">{{ item.title }}</a>
           <span class="item-meta">
@@ -477,10 +555,7 @@
         <thead>
           <tr>
             <th class="sortable">Contributor</th>
-            <th class="num sortable">Commits</th>
-            <th class="num sortable">+Lines</th>
-            <th class="num sortable">−Lines</th>
-            <th class="num sortable">Commit Days</th>
+            <th class="num sortable">Days Active</th>
             <th class="num sortable">Issues</th>
             <th class="num sortable">PRs Opened</th>
             <th class="num sortable">PRs Merged</th>
@@ -493,9 +568,6 @@
           {% for c in active %}
           <tr data-contributor="{{ c.login }}">
             <td><a href="{{ person_url(c.login, key) }}" target="_blank" rel="noopener">{{ c.login }}</a></td>
-            <td class="num">{{ c.commits }}</td>
-            <td class="num">{{ c.additions }}</td>
-            <td class="num">{{ c.deletions }}</td>
             <td class="num">{{ c.days_active }}</td>
             <td class="num">{{ c.issues_opened }}</td>
             <td class="num">{{ c.prs_opened }}</td>
@@ -514,29 +586,73 @@
     {% endif %}
   {% endmacro %}
 
-  {% macro assigned_work(contributors, show_repo, key='all') %}
-    {% set people = contributors | selectattr('has_assigned') | list %}
+  {% macro assigned_chart(chart) %}
+    {% if chart and chart.rows %}
+    <div class="card assigned-chart-card" data-assigned-chart>
+      <div class="card-head">
+        <h4>Open work by contributor</h4>
+        <div class="chart-legend">
+          <span class="legend-item"><i class="legend-swatch seg-issues"></i>Issues</span>
+          <span class="legend-item"><i class="legend-swatch seg-prs"></i>Assigned / authored PRs</span>
+          <span class="legend-item"><i class="legend-swatch seg-reviews"></i>Requested reviews</span>
+          <span class="legend-item"><i class="legend-swatch seg-issues is-stale"></i>Stale ({{ chart.stale_days }}d+)</span>
+        </div>
+      </div>
+      <div class="assigned-chart-body">
+        {% for row in chart.rows %}
+        <div class="assigned-bar-row{% if row.is_other %} is-other{% endif %}" data-login="{{ row.login }}">
+          <span class="assigned-bar-label" title="{{ row.login }}">{{ row.login }}</span>
+          <div class="assigned-bar-track">
+            <div class="assigned-bar" style="width: {{ row.bar_pct }}%">
+              {% for seg in row.segments %}
+              <span class="assigned-seg {{ seg.class }}{% if seg.stale %} is-stale{% endif %}" style="width: {{ seg.pct }}%" title="{{ seg.tooltip }}"></span>
+              {% endfor %}
+            </div>
+          </div>
+          <span class="assigned-bar-total">{{ row.total }}</span>
+        </div>
+        {% endfor %}
+      </div>
+      <p class="assigned-chart-note">Top {{ chart.top_n }} contributors{% if chart.other_count %} + {{ chart.other_count }} more{% endif %} · hatched = no relevant activity in {{ chart.stale_days }}+ days</p>
+    </div>
+    {% endif %}
+  {% endmacro %}
+
+  {% macro assigned_work(contributors, show_repo, key='all', chart=None) %}
+    {% set people = contributors | selectattr('has_assigned') | list | sort(attribute='assigned_total', reverse=true) %}
     {% if people %}
+    {{ assigned_chart(chart) }}
     <div class="assigned-grid">
       {% for c in people %}
       <div class="card person-card" data-contributor="{{ c.login }}">
-        <div class="card-head">
+        <div class="person-head">
+          <button type="button" class="person-toggle" aria-expanded="false" aria-label="Toggle {{ c.login }}'s assigned work">
+            <span class="person-chevron" aria-hidden="true">›</span>
+          </button>
           <a class="person" href="{{ person_url(c.login, key) }}" target="_blank" rel="noopener">{{ c.login }}</a>
+          <span class="person-counts">
+            {% for seg in c.assigned_summary %}
+            <span class="person-count">{{ seg.count }} {{ seg.label }}{% if seg.stale %} <span class="stale-inline">({{ seg.stale }} stale)</span>{% endif %}</span>
+            {% if not loop.last %}<span class="count-sep">|</span>{% endif %}
+            {% endfor %}
+          </span>
           <div class="card-tools">
             <button type="button" class="copy-btn" data-copy title="Copy as Markdown" aria-label="Copy {{ c.login }}'s assigned work as Markdown">copy</button>
           </div>
         </div>
-        <div class="person-scroll">
+        <div class="person-body">
         {% if c.assigned_issues %}
         <h5 class="group-label">Assigned Issues</h5>
         <ul class="mini-list">
           {% for item in c.assigned_issues %}
           <li data-author="{{ item.author_login or '' }}"
               data-number="{{ item.number }}" data-title="{{ item.title }}" data-url="{{ item.url }}"
-              data-repo="{{ item.repo_short }}" data-date="{{ item.date_str }}">
+              data-repo="{{ item.repo_short }}" data-date="{{ item.date_str }}"
+              {% if item.stale %}data-stale="1"{% endif %}>
             <span class="item-num">#{{ item.number }}</span>
             <a class="item-link" href="{{ item.url }}" target="_blank" rel="noopener">{{ item.title }}</a>
             <span class="item-meta">
+              {% if item.stale %}<span class="badge badge-stale">stale</span>{% endif %}
               {% if show_repo and item.repo_short %}<span class="badge">{{ item.repo_short }}</span>{% endif %}
               {% if item.date_str %}<span>{{ item.date_str }}</span>{% endif %}
             </span>
@@ -550,10 +666,14 @@
           {% for item in c.assigned_prs %}
           <li data-author="{{ item.author_login or '' }}"
               data-number="{{ item.number }}" data-title="{{ item.title }}" data-url="{{ item.url }}"
-              data-repo="{{ item.repo_short }}" data-date="{{ item.date_str }}">
+              data-repo="{{ item.repo_short }}" data-date="{{ item.date_str }}"
+              data-additions="{{ item.additions }}" data-deletions="{{ item.deletions }}"
+              {% if item.stale %}data-stale="1"{% endif %}>
+            <span class="diff-lines"><span class="diff-add">+{{ item.additions }}</span><span class="diff-del">−{{ item.deletions }}</span></span>
             <span class="item-num">#{{ item.number }}</span>
             <a class="item-link" href="{{ item.url }}" target="_blank" rel="noopener">{{ item.title }}</a>
             <span class="item-meta">
+              {% if item.stale %}<span class="badge badge-stale">stale</span>{% endif %}
               {% if show_repo and item.repo_short %}<span class="badge">{{ item.repo_short }}</span>{% endif %}
               {% if item.date_str %}<span>{{ item.date_str }}</span>{% endif %}
             </span>
@@ -567,10 +687,14 @@
           {% for item in c.requested_reviews %}
           <li data-author="{{ item.author_login or '' }}"
               data-number="{{ item.number }}" data-title="{{ item.title }}" data-url="{{ item.url }}"
-              data-repo="{{ item.repo_short }}" data-date="{{ item.date_str }}">
+              data-repo="{{ item.repo_short }}" data-date="{{ item.date_str }}"
+              data-additions="{{ item.additions }}" data-deletions="{{ item.deletions }}"
+              {% if item.stale %}data-stale="1"{% endif %}>
+            <span class="diff-lines"><span class="diff-add">+{{ item.additions }}</span><span class="diff-del">−{{ item.deletions }}</span></span>
             <span class="item-num">#{{ item.number }}</span>
             <a class="item-link" href="{{ item.url }}" target="_blank" rel="noopener">{{ item.title }}</a>
             <span class="item-meta">
+              {% if item.stale %}<span class="badge badge-stale">stale</span>{% endif %}
               {% if item.author_login %}<span class="assignee">@{{ item.author_login }}</span>{% endif %}
               {% if show_repo and item.repo_short %}<span class="badge">{{ item.repo_short }}</span>{% endif %}
               {% if item.date_str %}<span>{{ item.date_str }}</span>{% endif %}
@@ -613,9 +737,9 @@
   </section>
   {% endmacro %}
 
-  {% macro assigned_panel(key, contributors, show_repo) %}
+  {% macro assigned_panel(key, contributors, show_repo, chart=None) %}
   <section class="assigned-panel" data-repo="{{ key }}"{% if key != 'all' %} hidden{% endif %}>
-    {{ assigned_work(contributors, show_repo, key) }}
+    {{ assigned_work(contributors, show_repo, key, chart) }}
     <p class="empty" data-filter-empty hidden>No open assigned or requested work for this filter.</p>
   </section>
   {% endmacro %}
@@ -731,7 +855,7 @@
   <section id="contributors" class="section">
     <p class="type-label">Last 7 days</p>
     <h2 class="section-title">Contributors</h2>
-    <p class="small-note">Lines are the diff of merged PRs attributed to their authors plus commits pushed directly to the default branch. Review counts exclude items on PRs the contributor authored. Bots are excluded from all contributor metrics.</p>
+    <p class="small-note">Days Active counts distinct UTC days in the last 7 days with a commit, issue or PR opened, PR merged, or review activity. Review counts exclude items on PRs the contributor authored. Bots are excluded from all contributor metrics.</p>
     {{ contributors_panel('all', momentum.by_contributor) }}
     {% for repo in repos %}
       {{ contributors_panel(repo.full_name, momentum.by_repo[repo.full_name].contributors) }}
@@ -742,10 +866,10 @@
   <section id="assigned" class="section">
     <p class="type-label">Current state</p>
     <h2 class="section-title">Assigned Open Work</h2>
-    <p class="small-note">Open items currently assigned to each person, plus review requests awaiting their response. Unassigned PRs are listed under their author; PRs assigned to someone else stay with the assignee.</p>
-    {{ assigned_panel('all', momentum.by_contributor, true) }}
+    <p class="small-note">Open items currently assigned to each person, plus review requests awaiting their response. Unassigned PRs are listed under their author; PRs assigned to someone else stay with the assignee. Stale items have had no relevant activity in {{ stale_days }}+ days and are marked in the list and chart.</p>
+    {{ assigned_panel('all', momentum.by_contributor, true, momentum.assigned_chart) }}
     {% for repo in repos %}
-      {{ assigned_panel(repo.full_name, momentum.by_repo[repo.full_name].contributors, false) }}
+      {{ assigned_panel(repo.full_name, momentum.by_repo[repo.full_name].contributors, false, momentum.by_repo[repo.full_name].assigned_chart) }}
     {% endfor %}
   </section>
 
@@ -808,7 +932,9 @@
         <ul class="item-list">
           {% for item in aging.oldest_open_prs %}
           <li class="item" data-number="{{ item.number }}" data-title="{{ item.title }}" data-url="{{ item.url }}"
-              data-repo="{{ item.repo_short }}" data-date="{{ item.date_str }}" data-age="{{ item.age_days }}">
+              data-repo="{{ item.repo_short }}" data-date="{{ item.date_str }}" data-age="{{ item.age_days }}"
+              data-additions="{{ item.additions }}" data-deletions="{{ item.deletions }}">
+            <span class="diff-lines"><span class="diff-add">+{{ item.additions }}</span><span class="diff-del">−{{ item.deletions }}</span></span>
             <span class="item-num">#{{ item.number }}</span>
             <a class="item-link" href="{{ item.url }}" target="_blank" rel="noopener">{{ item.title }}</a>
             <span class="item-meta">
@@ -966,6 +1092,17 @@
         grid.hidden = grid.querySelectorAll('.person-card:not([hidden])').length === 0;
       });
 
+      var barRows = Array.prototype.slice.call(panel.querySelectorAll('.assigned-bar-row'));
+      var hasBarMatch = state.login === 'all' || barRows.some(function (row) {
+        return row.getAttribute('data-login') === state.login;
+      });
+      barRows.forEach(function (row) {
+        row.classList.toggle(
+          'is-dimmed',
+          state.login !== 'all' && hasBarMatch && row.getAttribute('data-login') !== state.login
+        );
+      });
+
       var visibleCards = panel.querySelectorAll('.list-card:not([hidden])').length
         + panel.querySelectorAll('.table-card:not([hidden])').length
         + panel.querySelectorAll('.person-card:not([hidden])').length;
@@ -1077,13 +1214,18 @@
       var date = li.getAttribute('data-date');
       var age = li.getAttribute('data-age');
       var reviewers = li.getAttribute('data-reviewers');
+      var additions = li.getAttribute('data-additions');
+      var deletions = li.getAttribute('data-deletions');
+      var stale = li.getAttribute('data-stale');
 
       var line = '- [' + (number ? '#' + number + ' — ' : '') + title + '](' + url + ')';
       if (author) line += ' — @' + author;
       if (repo) line += ' · ' + repo;
       if (date) line += ' · ' + date;
       if (age) line += ' · ' + age + 'd';
+      if (additions !== null && deletions !== null) line += ' · +' + additions + ' −' + deletions;
       if (reviewers) line += ' · reviewed by ' + reviewers;
+      if (stale) line += ' · STALE';
       return line;
     }
 
@@ -1188,6 +1330,15 @@
       select.addEventListener('change', function () {
         state.login = select.value || 'all';
         applyFilters();
+      });
+    });
+
+    Array.prototype.slice.call(document.querySelectorAll('.person-toggle')).forEach(function (button) {
+      button.addEventListener('click', function () {
+        var card = button.closest('.person-card');
+        if (!card) return;
+        var open = card.classList.toggle('is-open');
+        button.setAttribute('aria-expanded', open ? 'true' : 'false');
       });
     });
     applyFilters();

@@ -14,6 +14,7 @@ from config import (
     REPORT_DIR,
     REPORT_RETENTION_DAYS,
     REPOS,
+    STALE_AFTER_DAYS,
     TEMPLATE_DIR,
     person_web_url,
     repo_web_url,
@@ -103,6 +104,20 @@ def _int_or_none(value: Any) -> int | None:
         return int(value)
     except (TypeError, ValueError):
         return None
+
+
+def _to_ts(value: Any) -> pd.Timestamp | None:
+    if value is None:
+        return None
+    try:
+        ts = pd.Timestamp(value)
+    except (TypeError, ValueError):
+        return None
+    if pd.isna(ts):
+        return None
+    if ts.tzinfo is None:
+        ts = ts.tz_localize("UTC")
+    return ts.tz_convert("UTC")
 
 
 def _as_list(value: Any) -> list[Any]:
@@ -196,6 +211,25 @@ def _finish_contributors(rows: dict[str, dict[str, Any]]) -> list[dict[str, Any]
             and not data["requested_reviews"]
         ):
             continue
+        assigned_issues = sorted(data["assigned_issues"], key=lambda r: str(r.get("created_at") or ""), reverse=True)
+        assigned_prs = sorted(data["assigned_prs"], key=lambda r: str(r.get("created_at") or ""), reverse=True)
+        requested_reviews = sorted(data["requested_reviews"], key=lambda r: str(r.get("created_at") or ""), reverse=True)
+        assigned_issue_stale = sum(1 for item in assigned_issues if item.get("stale"))
+        assigned_pr_stale = sum(1 for item in assigned_prs if item.get("stale"))
+        requested_review_stale = sum(1 for item in requested_reviews if item.get("stale"))
+        assigned_summary = []
+        if assigned_issues:
+            assigned_summary.append({
+                "label": "Issues", "count": len(assigned_issues), "stale": assigned_issue_stale,
+            })
+        if assigned_prs:
+            assigned_summary.append({
+                "label": "Assigned / Authored PRs", "count": len(assigned_prs), "stale": assigned_pr_stale,
+            })
+        if requested_reviews:
+            assigned_summary.append({
+                "label": "Requested Reviews", "count": len(requested_reviews), "stale": requested_review_stale,
+            })
         out.append({
             "login": login,
             "commits": data["commits"],
@@ -208,24 +242,29 @@ def _finish_contributors(rows: dict[str, dict[str, Any]]) -> list[dict[str, Any]
             "reviews_submitted": data["reviews_submitted"],
             "review_comments": data["review_comments"],
             "prs_reviewed": len(data["prs_reviewed"]),
-            "assigned_issues": sorted(data["assigned_issues"], key=lambda r: str(r.get("created_at") or ""), reverse=True),
-            "assigned_prs": sorted(data["assigned_prs"], key=lambda r: str(r.get("created_at") or ""), reverse=True),
-            "requested_reviews": sorted(data["requested_reviews"], key=lambda r: str(r.get("created_at") or ""), reverse=True),
-            "pending_reviews": len(data["requested_reviews"]),
+            "assigned_issues": assigned_issues,
+            "assigned_prs": assigned_prs,
+            "requested_reviews": requested_reviews,
+            "pending_reviews": len(requested_reviews),
+            "assigned_issue_stale": assigned_issue_stale,
+            "assigned_pr_stale": assigned_pr_stale,
+            "requested_review_stale": requested_review_stale,
+            "assigned_total": len(assigned_issues) + len(assigned_prs) + len(requested_reviews),
+            "assigned_summary": assigned_summary,
             "event_total": (
                 data["issues_opened"] + data["prs_opened"] + data["prs_merged"]
-                + len(data["prs_reviewed"]) + len(data["requested_reviews"])
+                + len(data["prs_reviewed"]) + len(requested_reviews)
             ),
             "repos": sorted(data["repos"]),
-            "has_assigned": bool(data["assigned_issues"] or data["assigned_prs"] or data["requested_reviews"]),
+            "has_assigned": bool(assigned_issues or assigned_prs or requested_reviews),
             "is_active": bool(
                 data["commits"] or data["issues_opened"] or data["prs_opened"]
                 or data["prs_merged"] or data["reviews_submitted"] or data["review_comments"]
             ),
         })
     out.sort(key=lambda c: (
-        -c["commits"], -c["prs_opened"], -c["issues_opened"],
-        -c["prs_reviewed"], -c["review_comments"], c["login"],
+        -c["days_active"], -c["event_total"], -c["prs_opened"],
+        -c["issues_opened"], -c["prs_reviewed"], c["login"],
     ))
     return out
 
@@ -238,6 +277,185 @@ def _assigned_item(row: Any, relation: str | None = None) -> dict[str, Any]:
     if relation:
         rec["relation"] = relation
     return rec
+
+
+def _comment_kind(url: Any) -> str:
+    lowered = url.lower() if isinstance(url, str) else ""
+    if "/pull/" in lowered or "/pulls/" in lowered:
+        return "pr"
+    return "issue"
+
+
+def _latest(current: pd.Timestamp | None, value: pd.Timestamp | None) -> pd.Timestamp | None:
+    if value is None:
+        return current
+    return value if current is None or value > current else current
+
+
+def _mark_staleness(
+    rows: dict[str, dict[str, Any]], frames: dict[str, pd.DataFrame], end: datetime,
+) -> None:
+    """Attach a stale flag to assigned issues, PRs, and review requests."""
+    cutoff = pd.Timestamp(end).tz_convert("UTC") - pd.Timedelta(days=STALE_AFTER_DAYS)
+
+    issue_comment_events: dict[tuple[str, int], list[tuple[pd.Timestamp, str]]] = defaultdict(list)
+    pr_comment_events: dict[tuple[str, int], list[tuple[pd.Timestamp, str]]] = defaultdict(list)
+    issue_comments = frames.get("issue_comments", pd.DataFrame())
+    if not issue_comments.empty:
+        for _, row in issue_comments.iterrows():
+            repo = row.get("repo")
+            number = _int_or_none(row.get("issue_number"))
+            created = _to_ts(row.get("created_at"))
+            author = _login_of(row.get("author_login"))
+            if not isinstance(repo, str) or number is None or created is None or not author:
+                continue
+            bucket = pr_comment_events if _comment_kind(row.get("url")) == "pr" else issue_comment_events
+            bucket[(repo, number)].append((created, author))
+
+    review_events: dict[tuple[str, int], list[tuple[pd.Timestamp, str]]] = defaultdict(list)
+    for entity, date_col in (("pr_reviews", "submitted_at"), ("pr_review_comments", "created_at")):
+        frame = frames.get(entity, pd.DataFrame())
+        if frame.empty or date_col not in frame.columns:
+            continue
+        for _, row in frame.iterrows():
+            repo = row.get("repo")
+            number = _int_or_none(row.get("pr_number"))
+            occurred = _to_ts(row.get(date_col))
+            author = _login_of(row.get("author_login"))
+            if not isinstance(repo, str) or number is None or occurred is None or not author:
+                continue
+            review_events[(repo, number)].append((occurred, author))
+
+    for login, data in rows.items():
+        for item in data["assigned_issues"]:
+            repo = item.get("repo")
+            number = _int_or_none(item.get("number"))
+            assignees = {
+                user for user in (_login_of(x) for x in _as_list(item.get("assignee_logins")))
+                if user and not _is_bot(user)
+            } or {login}
+            last = _to_ts(item.get("created_at"))
+            for event in _as_list(item.get("assignment_events")):
+                if event.get("assignee_login") in assignees:
+                    last = _latest(last, _to_ts(event.get("assigned_at")))
+            if isinstance(repo, str) and number is not None:
+                for occurred, author in issue_comment_events.get((repo, number), []):
+                    if author in assignees:
+                        last = _latest(last, occurred)
+            for linked in _as_list(item.get("linked_pull_requests")):
+                for key in ("updated_at", "merged_at", "closed_at"):
+                    last = _latest(last, _to_ts(linked.get(key)))
+            item["stale"] = bool(last is not None and last < cutoff)
+
+        for item in data["assigned_prs"]:
+            repo = item.get("repo")
+            number = _int_or_none(item.get("number"))
+            author = _login_of(item.get("author_login"))
+            involved = {
+                user for user in (_login_of(x) for x in _as_list(item.get("assignee_logins")))
+                if user and not _is_bot(user)
+            }
+            involved.add(login)
+            if author and not _is_bot(author):
+                involved.add(author)
+            last = _to_ts(item.get("created_at"))
+            for event in _as_list(item.get("assignment_events")):
+                if event.get("assignee_login") in involved:
+                    last = _latest(last, _to_ts(event.get("assigned_at")))
+            if isinstance(repo, str) and number is not None:
+                for occurred, review_author in review_events.get((repo, number), []):
+                    if not _is_bot(review_author):
+                        last = _latest(last, occurred)
+                for occurred, comment_author in pr_comment_events.get((repo, number), []):
+                    if comment_author in involved:
+                        last = _latest(last, occurred)
+            for commit in _as_list(item.get("recent_commits")):
+                if commit.get("author_login") in involved:
+                    last = _latest(last, _to_ts(commit.get("committed_at")))
+            item["stale"] = bool(last is not None and last < cutoff)
+
+        for item in data["requested_reviews"]:
+            repo = item.get("repo")
+            number = _int_or_none(item.get("number"))
+            last = _to_ts(item.get("created_at"))
+            for event in _as_list(item.get("review_request_events")):
+                if event.get("reviewer_login") == login:
+                    last = _latest(last, _to_ts(event.get("requested_at")))
+            if isinstance(repo, str) and number is not None:
+                for occurred, author in review_events.get((repo, number), []):
+                    if author == login:
+                        last = _latest(last, occurred)
+            item["stale"] = bool(last is not None and last < cutoff)
+
+
+def _assigned_chart(contributors: list[dict[str, Any]], top_n: int = 20) -> dict[str, Any]:
+    rows: list[dict[str, Any]] = []
+    for contributor in contributors:
+        if not contributor.get("has_assigned"):
+            continue
+        rows.append({
+            "login": contributor["login"],
+            "issues": len(contributor["assigned_issues"]),
+            "issues_stale": contributor["assigned_issue_stale"],
+            "prs": len(contributor["assigned_prs"]),
+            "prs_stale": contributor["assigned_pr_stale"],
+            "reviews": len(contributor["requested_reviews"]),
+            "reviews_stale": contributor["requested_review_stale"],
+            "total": contributor["assigned_total"],
+            "is_other": False,
+        })
+    rows.sort(key=lambda row: (-row["total"], row["login"].lower()))
+    other_count = 0
+    if len(rows) > top_n:
+        tail = rows[top_n:]
+        other_count = len(tail)
+        rows = rows[:top_n]
+        aggregate = {
+            key: sum(row[key] for row in tail)
+            for key in ("issues", "issues_stale", "prs", "prs_stale", "reviews", "reviews_stale", "total")
+        }
+        rows.append({
+            "login": f"Other ({other_count})",
+            **aggregate,
+            "is_other": True,
+        })
+    max_total = max((row["total"] for row in rows), default=0) or 1
+    for row in rows:
+        total = row["total"] or 1
+        row["bar_pct"] = round(row["total"] / max_total * 100, 2)
+        segments = []
+        for label, key, stale_key, css_class in (
+            ("issues", "issues", "issues_stale", "seg-issues"),
+            ("assigned / authored PRs", "prs", "prs_stale", "seg-prs"),
+            ("requested reviews", "reviews", "reviews_stale", "seg-reviews"),
+        ):
+            stale = row[stale_key]
+            active = row[key] - stale
+            if active > 0:
+                segments.append({
+                    "class": css_class,
+                    "stale": False,
+                    "count": active,
+                    "pct": round(active / total * 100, 3),
+                    "tooltip": f"{active} {label}",
+                })
+            if stale > 0:
+                segments.append({
+                    "class": css_class,
+                    "stale": True,
+                    "count": stale,
+                    "pct": round(stale / total * 100, 3),
+                    "tooltip": f"{stale} {label} (stale)",
+                })
+        row["segments"] = segments
+    return {
+        "rows": rows,
+        "max_total": max_total,
+        "top_n": top_n,
+        "other_count": other_count,
+        "stale_days": STALE_AFTER_DAYS,
+        "total": sum(row["total"] for row in rows),
+    }
 
 
 def compute_momentum(frames: dict[str, pd.DataFrame], end: datetime) -> dict[str, Any]:
@@ -287,21 +505,29 @@ def compute_momentum(frames: dict[str, pd.DataFrame], end: datetime) -> dict[str
     global_rows: dict[str, dict[str, Any]] = defaultdict(_blank_contributor)
     repo_rows: dict[str, dict[str, dict[str, Any]]] = defaultdict(lambda: defaultdict(_blank_contributor))
 
-    def _bump(login: str | None, repo: str | None, field: str, amount: int = 1) -> None:
+    def _bump(login: str | None, repo: str | None, field: str, amount: int = 1, day: str | None = None) -> None:
         user = _login_of(login) or "unknown"
         if _is_bot(user):
             return
         global_rows[user][field] += amount
+        if day:
+            global_rows[user]["days_active"].add(day)
         if repo:
             global_rows[user]["repos"].add(repo)
             repo_rows[repo][user][field] += amount
+            if day:
+                repo_rows[repo][user]["days_active"].add(day)
             repo_rows[repo][user]["repos"].add(repo)
 
-    def _add_review(login: str, repo: str | None, field: str, key: tuple[Any, int] | None) -> None:
+    def _add_review(
+        login: str, repo: str | None, field: str, key: tuple[Any, int] | None, day: str | None = None,
+    ) -> None:
         for table in (global_rows[login], repo_rows[repo][login] if repo else None):
             if table is None:
                 continue
             table[field] += 1
+            if day:
+                table["days_active"].add(day)
             if repo:
                 table["repos"].add(repo)
             if key is not None:
@@ -337,26 +563,47 @@ def compute_momentum(frames: dict[str, pd.DataFrame], end: datetime) -> dict[str
                 table["days_active"].add(day)
 
     for _, row in new_issues.iterrows():
-        _bump(row.get("author_login"), row.get("repo"), "issues_opened")
+        created = _to_ts(row.get("created_at"))
+        _bump(
+            row.get("author_login"), row.get("repo"), "issues_opened",
+            day=created.strftime("%Y-%m-%d") if created is not None else None,
+        )
 
     for _, row in opened_prs.iterrows():
-        _bump(row.get("author_login"), row.get("repo"), "prs_opened")
+        created = _to_ts(row.get("created_at"))
+        _bump(
+            row.get("author_login"), row.get("repo"), "prs_opened",
+            day=created.strftime("%Y-%m-%d") if created is not None else None,
+        )
 
     for _, row in merged_prs.iterrows():
         user = _login_of(row.get("author_login")) or "unknown"
         if _is_bot(user):
             continue
         repo = row.get("repo")
+        merged_at = _to_ts(row.get("merged_at"))
+        day = merged_at.strftime("%Y-%m-%d") if merged_at is not None else None
         additions = int(row.get("additions", 0) or 0)
         deletions = int(row.get("deletions", 0) or 0)
         for table in (global_rows[user], repo_rows[repo][user] if repo else None):
             if table is None:
                 continue
             table["prs_merged"] += 1
+            if day:
+                table["days_active"].add(day)
             if repo:
                 table["repos"].add(repo)
             table["additions"] += additions
             table["deletions"] += deletions
+        merger = _login_of(row.get("merged_by_login"))
+        if merger and merger != user and not _is_bot(merger) and day:
+            rows_to_mark = (global_rows[merger], repo_rows[repo][merger] if repo else None)
+            for table in rows_to_mark:
+                if table is None:
+                    continue
+                table["days_active"].add(day)
+                if repo:
+                    table["repos"].add(repo)
 
     if not reviews.empty:
         recent_reviews = reviews[(reviews["submitted_at"] >= start) & (reviews["submitted_at"] < end)]
@@ -369,7 +616,11 @@ def compute_momentum(frames: dict[str, pd.DataFrame], end: datetime) -> dict[str
             if _is_self_review(user, repo, pr_number):
                 continue
             key = (repo, pr_number) if pr_number is not None else None
-            _add_review(user, repo, "reviews_submitted", key)
+            submitted = _to_ts(row.get("submitted_at"))
+            _add_review(
+                user, repo, "reviews_submitted", key,
+                day=submitted.strftime("%Y-%m-%d") if submitted is not None else None,
+            )
 
     if not review_comments.empty:
         recent_comments = review_comments[(review_comments["created_at"] >= start) & (review_comments["created_at"] < end)]
@@ -382,7 +633,11 @@ def compute_momentum(frames: dict[str, pd.DataFrame], end: datetime) -> dict[str
             if _is_self_review(user, repo, pr_number):
                 continue
             key = (repo, pr_number) if pr_number is not None else None
-            _add_review(user, repo, "review_comments", key)
+            created = _to_ts(row.get("created_at"))
+            _add_review(
+                user, repo, "review_comments", key,
+                day=created.strftime("%Y-%m-%d") if created is not None else None,
+            )
 
     # Distinct PRs reviewed in the window, with every reviewer attached.
     review_events: list[tuple[str, int, str, Any]] = []
@@ -419,6 +674,8 @@ def compute_momentum(frames: dict[str, pd.DataFrame], end: datetime) -> dict[str
                     a for a in (_login_of(x) for x in _as_list(pr.get("assignee_logins")))
                     if a and not _is_bot(a)
                 ],
+                "additions": int(pr.get("additions", 0) or 0),
+                "deletions": int(pr.get("deletions", 0) or 0),
                 "reviewers": set(),
                 "last_reviewed_at": reviewed_at,
             }
@@ -495,6 +752,9 @@ def compute_momentum(frames: dict[str, pd.DataFrame], end: datetime) -> dict[str
                 global_rows[reviewer]["repos"].add(repo)
                 repo_rows[repo][reviewer]["repos"].add(repo)
 
+    # Mark stale assigned work once; repo lists share the same item dicts.
+    _mark_staleness(global_rows, frames, end)
+
     # By repo
     by_repo: dict[str, dict[str, Any]] = {}
     for repo in [r.full_name for r in REPOS]:
@@ -515,6 +775,7 @@ def compute_momentum(frames: dict[str, pd.DataFrame], end: datetime) -> dict[str
             )
         )
         scoped["contributors"] = _finish_contributors(repo_rows.get(repo, {}))
+        scoped["assigned_chart"] = _assigned_chart(scoped["contributors"])
         by_repo[repo] = scoped
 
     combined = {
@@ -534,6 +795,7 @@ def compute_momentum(frames: dict[str, pd.DataFrame], end: datetime) -> dict[str
     }
 
     by_contributor = _finish_contributors(global_rows)
+    assigned_chart = _assigned_chart(by_contributor)
 
     def _in_last_day(frame: pd.DataFrame, date_col: str) -> pd.DataFrame:
         if frame.empty or date_col not in frame.columns:
@@ -576,6 +838,7 @@ def compute_momentum(frames: dict[str, pd.DataFrame], end: datetime) -> dict[str
         "by_repo": by_repo,
         "combined": combined,
         "by_contributor": by_contributor,
+        "assigned_chart": assigned_chart,
         "chart": _daily_chart(chart_days, new_issues, opened_prs, merged_prs),
         "summary": {
             "new_issues": len(new_issues),
@@ -802,6 +1065,7 @@ def render_report(
         "repos": [{"full_name": r.full_name, "display": r.display} for r in REPOS],
         "repo_options": repo_options,
         "all_event_total": all_event_total,
+        "stale_days": STALE_AFTER_DAYS,
         "momentum": momentum,
         "aging": aging,
         "growth": growth,

@@ -139,7 +139,7 @@ class ForgejoClient:
 
     def fetch_issues(
         self, owner: str, name: str, since: datetime | None = None,
-        states: list[str] | None = None,
+        states: list[str] | None = None, include_events: bool = False,
     ) -> list[dict[str, Any]]:
         states = states or ["OPEN", "CLOSED"]
         params: dict[str, Any] = {
@@ -177,12 +177,15 @@ class ForgejoClient:
                 "labels": [l["name"] for l in (issue.get("labels") or []) if l.get("name")],
                 "comments_count": issue.get("comments", 0) or 0,
                 "url": issue.get("html_url"),
+                "linked_pull_requests": [],
+                "assignment_events": [],
             })
         return records
 
     def fetch_pull_requests(
         self, owner: str, name: str, since: datetime | None = None,
-        states: list[str] | None = None,
+        states: list[str] | None = None, include_events: bool = False,
+        include_commits: bool = False,
     ) -> list[dict[str, Any]]:
         states = states or ["OPEN", "CLOSED", "MERGED"]
         wanted = {s.upper() for s in states}
@@ -233,7 +236,26 @@ class ForgejoClient:
                 "reviews_count": 0,
                 "review_threads_count": pr.get("review_comments", 0) or 0,
                 "url": pr.get("html_url"),
+                "assignment_events": [],
+                "review_request_events": [],
+                "recent_commits": self._fetch_pr_commits(owner, name, pr["number"]) if include_commits else [],
             })
+        return records
+
+    def _fetch_pr_commits(self, owner: str, name: str, pr_number: int) -> list[dict[str, Any]]:
+        """Recent commits on a PR branch, shaped like the GitHub client's list."""
+        try:
+            commits = self._paginate(f"/repos/{owner}/{name}/pulls/{pr_number}/commits")
+        except requests.HTTPError as exc:
+            logger.warning("Could not list commits for %s#%s: %s", f"{owner}/{name}", pr_number, exc)
+            return []
+        records: list[dict[str, Any]] = []
+        for c in commits[-30:]:
+            commit = c.get("commit") or {}
+            login = _actor_login(c.get("author"), _dig(commit, "author", "email"))
+            committed_at = _dig(commit, "author", "date") or _dig(commit, "committer", "date")
+            if login and committed_at:
+                records.append({"author_login": login, "committed_at": committed_at})
         return records
 
     def fetch_issue_comments(self, owner: str, name: str, since: datetime) -> list[dict[str, Any]]:
