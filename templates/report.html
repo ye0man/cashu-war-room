@@ -21,6 +21,7 @@
       --primary-foreground: #f6f9fc;
       --secondary: #c0d8e9;
       --success: #16a34a;
+      --reviewed: #b3478a;
       --destructive: #b71b10;
       --info: #2f6f9f;
       --new: #8f6400;
@@ -195,6 +196,7 @@
     .series-issues { fill: var(--primary); background: var(--primary); }
     .series-opened { fill: var(--info); background: var(--info); }
     .series-merged { fill: var(--success); background: var(--success); }
+    .series-reviewed { fill: var(--reviewed); background: var(--reviewed); }
     .chart-zero { stroke-width: 3; stroke-linecap: round; }
     .chart-hit { fill: transparent; pointer-events: all; }
 
@@ -803,10 +805,11 @@
           <span class="legend-item"><i class="legend-swatch series-issues"></i>Issues</span>
           <span class="legend-item"><i class="legend-swatch series-opened"></i>PRs opened</span>
           <span class="legend-item"><i class="legend-swatch series-merged"></i>PRs merged</span>
+          <span class="legend-item"><i class="legend-swatch series-reviewed"></i>PRs reviewed</span>
         </div>
       </div>
       <div class="chart-body" data-chart role="img"
-           aria-label="Daily count of new issues, opened pull requests and merged pull requests over the last seven days">
+           aria-label="Daily count of new issues, opened pull requests, merged pull requests and reviewed pull requests over the last seven days">
       </div>
     </div>
     <p class="small-note" data-chart-empty hidden>No activity for this filter.</p>
@@ -1031,8 +1034,8 @@
   (function () {
     var state = { repo: 'all', login: 'all' };
     var weekday = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-    var seriesClass = ['series-issues', 'series-opened', 'series-merged'];
-    var seriesName = ['new issues', 'PRs opened', 'PRs merged'];
+    var seriesClass = ['series-issues', 'series-opened', 'series-merged', 'series-reviewed'];
+    var seriesName = ['new issues', 'PRs opened', 'PRs merged', 'PRs reviewed'];
 
     function populateContributorOptions() {
       var select = document.querySelector('[data-filter-contributor]');
@@ -1130,18 +1133,18 @@
 
       var data = window.WAR_ROOM_CHART || { days: [], rows: [] };
       var days = data.days || [];
-      var totals = days.map(function () { return [0, 0, 0]; });
+      var totals = days.map(function () { return [0, 0, 0, 0]; });
 
       (data.rows || []).forEach(function (row) {
         if (state.repo !== 'all' && row[0] !== state.repo) return;
         if (state.login !== 'all' && row[1] !== state.login) return;
-        for (var s = 0; s < 3; s++) {
+        for (var s = 0; s < 4; s++) {
           var slot = row[2 + s] || [];
           for (var d = 0; d < days.length; d++) totals[d][s] += slot[d] || 0;
         }
       });
 
-      var sums = totals.map(function (t) { return t[0] + t[1] + t[2]; });
+      var sums = totals.map(function (t) { return t.reduce(function (a, b) { return a + b; }, 0); });
       var peak = Math.max.apply(null, sums.concat([1]));
       var step = Math.max(1, Math.ceil(peak / 4));
       var yMax = step * Math.ceil(peak / step);
@@ -1166,10 +1169,10 @@
 
       days.forEach(function (day, d) {
         var center = padL + groupW * (d + 0.5);
-        var groupW3 = barW * 3 + gap * 2;
-        var startX = center - groupW3 / 2;
+        var groupW4 = barW * 4 + gap * 3;
+        var startX = center - groupW4 / 2;
 
-        for (var s = 0; s < 3; s++) {
+        for (var s = 0; s < 4; s++) {
           var value = totals[d][s];
           var x = startX + s * (barW + gap);
           if (value > 0) {
@@ -1198,7 +1201,8 @@
       host.setAttribute('aria-label', 'Daily activity: ' + totals.reduce(function (a, t) { return a + t[0]; }, 0) +
         ' new issues, ' + totals.reduce(function (a, t) { return a + t[1]; }, 0) +
         ' pull requests opened, ' + totals.reduce(function (a, t) { return a + t[2]; }, 0) +
-        ' pull requests merged.');
+        ' pull requests merged, ' + totals.reduce(function (a, t) { return a + t[3]; }, 0) +
+        ' pull requests reviewed.');
     }
 
     function mdEscape(text) {

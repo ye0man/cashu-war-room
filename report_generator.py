@@ -152,14 +152,15 @@ def _daily_chart(
     new_issues: pd.DataFrame,
     opened_prs: pd.DataFrame,
     merged_prs: pd.DataFrame,
+    reviewed_prs: pd.DataFrame,
 ) -> dict[str, Any]:
-    """Dense per-repo/per-contributor daily counts for the three chart series.
+    """Dense per-repo/per-contributor daily counts for the four chart series.
 
     Every row carries one 7-slot array per series, so days with no activity are
     explicit zeros rather than missing data.
     """
     day_index = {day: i for i, day in enumerate(days)}
-    series: dict[tuple[str, str], list[list[int]]] = defaultdict(lambda: [[0] * len(days) for _ in range(3)])
+    series: dict[tuple[str, str], list[list[int]]] = defaultdict(lambda: [[0] * len(days) for _ in range(4)])
 
     def _add(frame: pd.DataFrame, date_col: str, slot: int) -> None:
         if frame.empty:
@@ -175,6 +176,7 @@ def _daily_chart(
     _add(new_issues, "created_at", 0)
     _add(opened_prs, "created_at", 1)
     _add(merged_prs, "merged_at", 2)
+    _add(reviewed_prs, "reviewed_at", 3)
 
     rows = [
         [repo, login, *counts]
@@ -695,6 +697,19 @@ def compute_momentum(frames: dict[str, pd.DataFrame], end: datetime) -> dict[str
         reviewed_items.append(item)
     reviewed_items.sort(key=lambda item: str(item.get("date_str") or ""), reverse=True)
 
+    # One row per reviewer per PR per day, so repeat review events collapse to a
+    # single reviewed-PR count for that day.
+    reviewed_day_rows: dict[tuple[str, int, str, str], dict[str, Any]] = {}
+    for repo, pr_number, user, reviewed_at in review_events:
+        if not isinstance(reviewed_at, pd.Timestamp):
+            continue
+        day = reviewed_at.strftime("%Y-%m-%d")
+        reviewed_day_rows.setdefault(
+            (repo, pr_number, user, day),
+            {"repo": repo, "author_login": user, "reviewed_at": pd.Timestamp(day, tz="UTC")},
+        )
+    reviewed_daily = pd.DataFrame(list(reviewed_day_rows.values()))
+
     # Assigned open items (current state)
     open_issues = issues[issues["state"] == "OPEN"] if not issues.empty else issues
     open_prs = prs[prs["state"] == "OPEN"] if not prs.empty else prs
@@ -839,7 +854,7 @@ def compute_momentum(frames: dict[str, pd.DataFrame], end: datetime) -> dict[str
         "combined": combined,
         "by_contributor": by_contributor,
         "assigned_chart": assigned_chart,
-        "chart": _daily_chart(chart_days, new_issues, opened_prs, merged_prs),
+        "chart": _daily_chart(chart_days, new_issues, opened_prs, merged_prs, reviewed_daily),
         "summary": {
             "new_issues": len(new_issues),
             "opened_prs": len(opened_prs),
