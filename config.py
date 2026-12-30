@@ -72,6 +72,9 @@ def person_web_url(login: str, repo: str | None = None) -> str:
 
 MINT_DIRECTORY_URL = "https://ye0man.github.io/cashu-mint-directory/mints.json"
 
+# Where the report is read; reports/index.html redirects here.
+SITE_URL = "https://www.jakedat.com/projects/cashu-war-room"
+
 LOOKBACK_DAYS = 7
 STALE_AFTER_DAYS = 14
 DATA_RETENTION_DAYS = 21

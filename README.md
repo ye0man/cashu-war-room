@@ -2,7 +2,11 @@
 
 A daily activity report for the Cashu ecosystem. It pulls GitHub and Forgejo data
 for a curated set of Cashu repositories, diffs the Cashu Mint Directory against its
-previous snapshot, and renders a static HTML dashboard.
+previous snapshot, and publishes the result as JSON plus a static HTML page per day.
+
+Read it at **<https://www.jakedat.com/projects/cashu-war-room>**. The old address,
+<https://ye0man.github.io/cashu-war-room/>, redirects there; dated reports stay at
+`https://ye0man.github.io/cashu-war-room/cashu-war-room-YYYY-MM-DD.html`.
 
 ## Daily schedule
 
@@ -16,8 +20,8 @@ Each run:
    snapshots for the tracked repositories.
 2. Saves a snapshot of the Cashu Mint Directory and computes changes since the
    previous snapshot.
-3. Writes `reports/cashu-war-room-YYYY-MM-DD.html` plus `reports/index.html`,
-   and the same report as data in `reports/report.json`.
+3. Writes `reports/cashu-war-room-YYYY-MM-DD.html`, the same report as data in
+   `reports/report.json`, and `reports/index.html`, which redirects to jakedat.com.
 4. Commits the updated `data/` and `reports/` directories back to `main`.
 
 `.github/workflows/pages.yml` publishes `reports/` to GitHub Pages. It triggers on
@@ -111,11 +115,12 @@ report_json.py         the same report as normalised JSON
 report.py              entry point
 templates/report.html  report template
 data/                  raw GitHub extracts and mint snapshots
-reports/               generated HTML reports and report.json
+reports/               generated HTML reports, report.json and the redirect page
 ```
 
 ## Notes
 
 - Raw data is stored incrementally as JSONL under `data/raw/<owner>/<repo>/`.
 - `GH_TOKEN` is read from the environment and is never written to the repo.
-- The report is plain static HTML with no build step or external runtime.
+- The dated reports are plain static HTML with no build step or external runtime.
+- The redirect target is `SITE_URL` in `config.py`.

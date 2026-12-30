@@ -14,6 +14,7 @@ from config import (
     REPORT_DIR,
     REPORT_RETENTION_DAYS,
     REPOS,
+    SITE_URL,
     STALE_AFTER_DAYS,
     TEMPLATE_DIR,
     person_web_url,
@@ -1096,13 +1097,32 @@ def render_report(context: dict[str, Any]) -> str:
     return env.get_template("report.html").render(context)
 
 
+# The query and hash travel along, so links such as #assigned keep working.
+REDIRECT_PAGE = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Cashu War Room has moved</title>
+  <link rel="canonical" href="{SITE_URL}">
+  <script>location.replace("{SITE_URL}" + location.search + location.hash);</script>
+  <meta http-equiv="refresh" content="0; url={SITE_URL}">
+</head>
+<body>
+  <p>Cashu War Room has moved to <a href="{SITE_URL}">{SITE_URL.removeprefix("https://")}</a>.</p>
+</body>
+</html>
+"""
+
+
 def save_report(html: str, date: datetime | None = None) -> Path:
+    """Write the dated report, and send visitors of the index to jakedat.com."""
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
     date = date or today()
     dated = REPORT_DIR / f"cashu-war-room-{date.strftime('%Y-%m-%d')}.html"
     latest = REPORT_DIR / "index.html"
     dated.write_text(html, encoding="utf-8")
-    latest.write_text(html, encoding="utf-8")
+    latest.write_text(REDIRECT_PAGE, encoding="utf-8")
     return dated
 
 
