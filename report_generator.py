@@ -709,6 +709,9 @@ def compute_momentum(frames: dict[str, pd.DataFrame], end: datetime) -> dict[str
             {"repo": repo, "author_login": user, "reviewed_at": pd.Timestamp(day, tz="UTC")},
         )
     reviewed_daily = pd.DataFrame(list(reviewed_day_rows.values()))
+    review_days: dict[tuple[str, int, str], list[str]] = defaultdict(list)
+    for repo, pr_number, user, day in sorted(reviewed_day_rows):
+        review_days[(repo, pr_number, user)].append(day)
 
     # Assigned open items (current state)
     open_issues = issues[issues["state"] == "OPEN"] if not issues.empty else issues
@@ -854,6 +857,7 @@ def compute_momentum(frames: dict[str, pd.DataFrame], end: datetime) -> dict[str
         "combined": combined,
         "by_contributor": by_contributor,
         "assigned_chart": assigned_chart,
+        "review_days": dict(review_days),
         "chart": _daily_chart(chart_days, new_issues, opened_prs, merged_prs, reviewed_daily),
         "summary": {
             "new_issues": len(new_issues),
@@ -1038,12 +1042,13 @@ def compute_release_status(
 # ---------------------------------------------------------------------------
 
 
-def render_report(
+def compute_report(
     report_date: datetime,
     frames: dict[str, pd.DataFrame],
     snapshot_df: pd.DataFrame,
     mint_changes: list[str],
-) -> str:
+) -> dict[str, Any]:
+    """Everything the HTML report and report.json are written from."""
     start = default_start_date(report_date)
     momentum = compute_momentum(frames, report_date)
     aging = compute_aging(frames, report_date)
@@ -1066,15 +1071,7 @@ def render_report(
         for name in ("new_issues", "opened_prs", "merged_prs", "closed_issues", "releases", "prs_reviewed")
     )
 
-    env = Environment(
-        loader=FileSystemLoader(TEMPLATE_DIR),
-        autoescape=select_autoescape(["html", "xml"]),
-    )
-    env.globals["repo_url"] = repo_web_url
-    env.globals["person_url"] = person_web_url
-    template = env.get_template("report.html")
-
-    context = {
+    return {
         "report_date": report_date,
         "start_date": start,
         "repos": [{"full_name": r.full_name, "display": r.display} for r in REPOS],
@@ -1087,7 +1084,16 @@ def render_report(
         "release_status": release_status,
         "mint_changes": mint_changes,
     }
-    return template.render(context)
+
+
+def render_report(context: dict[str, Any]) -> str:
+    env = Environment(
+        loader=FileSystemLoader(TEMPLATE_DIR),
+        autoescape=select_autoescape(["html", "xml"]),
+    )
+    env.globals["repo_url"] = repo_web_url
+    env.globals["person_url"] = person_web_url
+    return env.get_template("report.html").render(context)
 
 
 def save_report(html: str, date: datetime | None = None) -> Path:

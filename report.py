@@ -26,12 +26,14 @@ from mint_tracker import (
     summarize_changes,
 )
 from report_generator import (
+    compute_report,
     load_dataframes,
     load_repo_snapshots,
     prune_reports,
     render_report,
     save_report,
 )
+from report_json import save_report_json
 
 logging.basicConfig(
     level=logging.INFO,
@@ -397,13 +399,15 @@ def main() -> int:
 
     frames = load_dataframes(store)
     snapshot_df = load_repo_snapshots(store)
-    html = render_report(report_date, frames, snapshot_df, mint_changes)
-    report_path = save_report(html, report_date)
+    context = compute_report(report_date, frames, snapshot_df, mint_changes)
+    report_path = save_report(render_report(context), report_date)
     logger.info("Report saved to %s", report_path)
 
     removed = prune_reports(report_date)
     if removed:
         logger.info("Pruned %d report(s) older than %d days", len(removed), REPORT_RETENTION_DAYS)
+
+    logger.info("Report data saved to %s", save_report_json(context))
     return 0
 
 

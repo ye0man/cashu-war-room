@@ -16,7 +16,8 @@ Each run:
    snapshots for the tracked repositories.
 2. Saves a snapshot of the Cashu Mint Directory and computes changes since the
    previous snapshot.
-3. Writes `reports/cashu-war-room-YYYY-MM-DD.html` plus `reports/index.html`.
+3. Writes `reports/cashu-war-room-YYYY-MM-DD.html` plus `reports/index.html`,
+   and the same report as data in `reports/report.json`.
 4. Commits the updated `data/` and `reports/` directories back to `main`.
 
 `.github/workflows/pages.yml` publishes `reports/` to GitHub Pages. It triggers on
@@ -46,6 +47,17 @@ therefore leaves the published site frozen at the last manual deploy.
   [Cashu Mint Directory](https://ye0man.github.io/cashu-mint-directory/).
 
 Reports older than 30 days are pruned automatically.
+
+## Report data
+
+`reports/report.json` is published at
+<https://ye0man.github.io/cashu-war-room/report.json> and drives
+<https://www.jakedat.com/projects/cashu-war-room>. Each issue, pull request,
+review and release appears once, `lists` says which of them belong to the
+reporting window, and `archive` lists the days whose HTML report is still
+published. The shape is described at the top of `report_json.py`; raise `SCHEMA`
+there when a change would break a reader. It holds nothing the HTML report does
+not show.
 
 ## Tracked repositories
 
@@ -95,10 +107,11 @@ forgejo_client.py      Forgejo/Gitea REST client (same record shapes)
 data_store.py          incremental JSONL storage
 mint_tracker.py        mint directory snapshots and diffs
 report_generator.py    metrics computation and HTML rendering
+report_json.py         the same report as normalised JSON
 report.py              entry point
 templates/report.html  report template
 data/                  raw GitHub extracts and mint snapshots
-reports/               generated HTML reports
+reports/               generated HTML reports and report.json
 ```
 
 ## Notes
